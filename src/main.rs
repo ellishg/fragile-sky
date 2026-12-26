@@ -79,7 +79,7 @@ async fn run(spawner: Spawner) -> Result<()> {
     let epd = Epd1in54::new(&mut spi, busy, dc, rst, &mut delay, None)?;
 
     display::spawn_display_task(spawner, epd, spi, delay)?;
-    display::send_display_frame(display::FrameState::WifiConnecting).await;
+    display::send_display_frame(display::FrameState::Startup).await;
 
     let stack = wifi::connect(
         spawner,

@@ -10,24 +10,27 @@ use embassy_sync::{
 };
 use embedded_graphics::{
     draw_target::DrawTarget,
+    image::Image,
     mono_font::{
         ascii::{FONT_10X20, FONT_9X18},
         MonoTextStyle, MonoTextStyleBuilder,
     },
+    pixelcolor::Rgb888,
     prelude::*,
     text::Text,
 };
 use epd_waveshare::{
     color::*,
-    epd1in54_v2::{Display1in54, Epd1in54},
+    epd1in54_v2::{Display1in54, Epd1in54, HEIGHT, WIDTH},
     prelude::*,
 };
 use esp_backtrace as _;
 use esp_hal::{delay::Delay, gpio, spi::master::Spi, Blocking};
 use esp_println::println;
+use tinybmp::Bmp;
 
 pub enum FrameState {
-    WifiConnecting,
+    Startup,
     Arrivals(Vec<StopState>),
     PowerOff(&'static Signal<CriticalSectionRawMutex, ()>),
 }
@@ -87,7 +90,7 @@ fn draw_frame(
 ) -> Result<()> {
     display.clear(Color::White)?;
     match &frame_state {
-        FrameState::WifiConnecting => draw_wifi_connecting(display)?,
+        FrameState::Startup => draw_startup(display)?,
         FrameState::Arrivals(next_arrivals) => draw_next_arrivals(display, next_arrivals)?,
         FrameState::PowerOff(_) => draw_power_off(display)?,
     };
@@ -101,12 +104,15 @@ fn draw_frame(
     Ok(())
 }
 
-fn draw_wifi_connecting(display: &mut Display1in54) -> Result<()> {
-    let style = MonoTextStyleBuilder::new()
-        .font(&FONT_10X20)
-        .text_color(Color::Black)
-        .build();
-    Text::new("Connecting to wifi...", Point::new(5, 15), style).draw(display)?;
+fn draw_startup(display: &mut Display1in54) -> Result<()> {
+    let bmp = Bmp::<Rgb888>::from_slice(include_bytes!(concat!(env!("OUT_DIR"), "/rust-logo.bmp")))
+        .map_err(|error| anyhow::anyhow!("invalid startup logo: {:?}", error))?;
+    let size = bmp.bounding_box().size;
+    let offset = Point::new(
+        (WIDTH as i32 - size.width as i32) / 2,
+        (HEIGHT as i32 - size.height as i32) / 2,
+    );
+    Image::new(&bmp, offset).draw(&mut display.color_converted())?;
     Ok(())
 }
 

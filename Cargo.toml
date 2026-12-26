@@ -27,6 +27,7 @@ serde_json = { version = "1.0.103", default-features = false, features = ["alloc
 
 epd-waveshare = "0.6.0"
 embedded-graphics = "0.8.2"
+tinybmp = "0.7.0"
 
 chrono = { version = "0.4.24", default-features = false }
 thiserror-no-std = "2.0.2"
@@ -39,3 +40,6 @@ opt-level = 2
 
 [dev-dependencies]
 espflash = "4.5.0"
+
+[build-dependencies]
+image = { version = "0.25", default-features = false, features = ["bmp", "png"] }

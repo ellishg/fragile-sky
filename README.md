@@ -5,6 +5,10 @@ Display SF MUNI transit times on an epd2in13 e-ink display with an esp32c6 board
 
 https://docs.waveshare.com/ESP32-C6-ePaper-1.54
 
+The startup screen uses the [Rust logo](https://github.com/rust-lang/rust-artwork/tree/main/logo)
+by the Rust Project, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Rust and the Rust logo are trademarks; see the [Rust trademark policy](https://rustfoundation.org/policy/rust-trademark-policy/).
+
 ## Flashing
 Connect to the board via the UART port.
 ```
