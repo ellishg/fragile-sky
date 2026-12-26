@@ -17,6 +17,7 @@ use esp_hal::{
     time::Rate,
     timer::timg::TimerGroup,
 };
+mod arrivals;
 mod display;
 mod error;
 mod power;

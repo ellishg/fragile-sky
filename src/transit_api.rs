@@ -1,17 +1,15 @@
+use crate::arrivals::{parse_routes, StopState};
 use crate::display;
 pub(crate) use crate::error::Result;
 use alloc::format;
-use alloc::vec;
 use alloc::vec::Vec;
 use anyhow::anyhow;
-use chrono::NaiveDateTime;
 use embassy_net::{
     dns::DnsSocket,
     tcp::client::{TcpClient, TcpClientState},
     Stack,
 };
 use embassy_time::Timer;
-use esp_println::println;
 use reqwless::{
     client::HttpClient,
     request::{Method, RequestBuilder},
@@ -22,27 +20,49 @@ pub static TCP_CLIENT_STATE: static_cell::StaticCell<TcpClientState<1, 1500, 150
     static_cell::StaticCell::new();
 
 // TODO: Move to cfg.toml
-struct StopConfig {
+struct Stop {
     stop_code: u16,
-    name: &'static str,
+    direction: Option<&'static str>,
+}
+struct Location<'a> {
+    name: &'a str,
+    stops: &'a [Stop],
 }
 
-static STOP_CONFIGS: [StopConfig; 4] = [
-    StopConfig {
-        stop_code: 13911,
-        name: "N Cole & Carl E",
+static CONFIGS: [Location; 4] = [
+    Location {
+        name: "Cole & Carl",
+        stops: &[
+            Stop {
+                direction: Some("E"),
+                stop_code: 13911,
+            },
+            Stop {
+                direction: Some("W"),
+                stop_code: 13909,
+            },
+        ],
     },
-    StopConfig {
-        stop_code: 13909,
-        name: "N Cole & Carl W",
+    Location {
+        name: "Cole & Haight",
+        stops: &[Stop {
+            direction: None,
+            stop_code: 14095,
+        }],
     },
-    StopConfig {
-        stop_code: 14946,
-        name: "Haight & Clayton W",
+    Location {
+        name: "Haight & Clayton",
+        stops: &[Stop {
+            direction: None,
+            stop_code: 14946,
+        }],
     },
-    StopConfig {
-        stop_code: 14947,
-        name: "Haight & Clayton E",
+    Location {
+        name: "Haight & Stanyan",
+        stops: &[Stop {
+            direction: None,
+            stop_code: 14962,
+        }],
     },
 ];
 
@@ -50,32 +70,45 @@ pub async fn fetch_arrivals(
     client: &mut TcpClient<'static, 1, 1500, 1500>,
     stack: Stack<'static>,
     api_key: &'static str,
-) -> crate::Result<Vec<(&'static str, Vec<u64>)>> {
+) -> crate::Result<Vec<StopState>> {
     let dns_client = DnsSocket::new(stack);
 
     let mut client = HttpClient::new(client, &dns_client);
-    let mut rx_buf = [0u8; 16 * 1024];
+    let mut rx_buf = [0u8; 32 * 1024];
 
-    let mut next_arrivals = vec![];
-    for stop_config in STOP_CONFIGS.iter() {
-        let url = format!(
-            "http://api.511.org/transit/StopMonitoring?api_key={}&agency=SF&format=json&stopcode={}",
-            api_key, stop_config.stop_code
-        );
-        let builder = client.request(Method::GET, &url).await?;
-        let mut builder = builder.headers(&[
-            ("Host", "api.511.org"),
-            ("Accept", "application/json"),
-            ("Accept-Encoding", "identity"),
-            ("Connection", "close"),
-        ]);
-        let response = builder.send(&mut rx_buf).await?;
-        match response.body().read_to_end().await {
-            Ok(data) => {
-                let body = core::str::from_utf8(data)?;
-                next_arrivals.push((stop_config.name, get_minutes_until_next_arrivals(body)?));
+    let mut next_arrivals = Vec::new();
+    for location in CONFIGS.iter() {
+        let mut routes = Vec::new();
+        for stop in location.stops {
+            let url = format!(
+                "http://api.511.org/transit/StopMonitoring?api_key={}&agency=SF&format=json&stopcode={}",
+                api_key, stop.stop_code
+            );
+            let builder = client.request(Method::GET, &url).await?;
+            let mut builder = builder.headers(&[
+                ("Host", "api.511.org"),
+                ("Accept", "application/json"),
+                ("Accept-Encoding", "identity"),
+                ("Connection", "close"),
+            ]);
+            let response = builder.send(&mut rx_buf).await?;
+            if !response.status.is_successful() {
+                return Err(anyhow!(
+                    "511 stop {} returned HTTP {}",
+                    stop.stop_code,
+                    response.status.0
+                )
+                .into());
             }
-            Err(e) => println!("Body error: {:?}", e),
+            let data = response.body().read_to_end().await?;
+            let body = core::str::from_utf8(data)?;
+            routes.extend(parse_routes(body, stop.direction)?);
+        }
+        if !routes.is_empty() {
+            next_arrivals.push(StopState {
+                name: location.name,
+                routes,
+            });
         }
     }
 
@@ -105,39 +138,18 @@ async fn update_arrivals(
         display::send_display_frame(display::FrameState::Arrivals(next_arrivals.clone())).await;
         for _ in 0..5 {
             Timer::after_secs(60).await;
-            // TODO:
-            for arrivals in &mut next_arrivals {
-                arrivals.1 = arrivals
-                    .1
-                    .iter()
-                    .filter_map(|time| time.checked_sub(1))
-                    .collect();
+            for stop in &mut next_arrivals {
+                for route in &mut stop.routes {
+                    route.arrivals = route
+                        .arrivals
+                        .iter()
+                        .filter_map(|time| time.checked_sub(1))
+                        .collect();
+                }
+                stop.routes.retain(|route| !route.arrivals.is_empty());
             }
+            next_arrivals.retain(|stop| !stop.routes.is_empty());
             display::send_display_frame(display::FrameState::Arrivals(next_arrivals.clone())).await;
         }
     }
-}
-
-fn get_minutes_until_next_arrivals(content: &str) -> crate::Result<Vec<u64>> {
-    let v: serde_json::Value = serde_json::from_str(content)?;
-
-    let now_str = v["ServiceDelivery"]["ResponseTimestamp"]
-        .as_str()
-        .ok_or(anyhow!("ResponseTimestamp not found in response"))?;
-    let now = NaiveDateTime::parse_from_str(now_str, "%+")?;
-
-    v["ServiceDelivery"]["StopMonitoringDelivery"]["MonitoredStopVisit"]
-        .as_array()
-        .ok_or(anyhow!("MonitoredStopVisit expected to be an array"))?
-        .iter()
-        .map(|v| {
-            let arrival_time = v["MonitoredVehicleJourney"]["MonitoredCall"]["ExpectedArrivalTime"]
-                .as_str()
-                .ok_or(anyhow!("ExpectedArrivalTime expected to be a string"))?;
-            let parsed_arrival_time = NaiveDateTime::parse_from_str(arrival_time, "%+")?
-                .signed_duration_since(now)
-                .num_minutes() as u64;
-            Ok(parsed_arrival_time)
-        })
-        .collect()
 }

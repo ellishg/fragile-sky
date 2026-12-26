@@ -1,6 +1,7 @@
 pub(crate) use super::error::Result;
+use crate::arrivals::{RouteState, StopState};
 use alloc::format;
-use alloc::string::ToString;
+use alloc::string::String;
 use alloc::vec::Vec;
 use embassy_sync::{
     blocking_mutex::raw::CriticalSectionRawMutex,
@@ -10,8 +11,8 @@ use embassy_sync::{
 use embedded_graphics::{
     draw_target::DrawTarget,
     mono_font::{
-        ascii::{FONT_10X20, FONT_9X15},
-        MonoTextStyleBuilder,
+        ascii::{FONT_10X20, FONT_9X18},
+        MonoTextStyle, MonoTextStyleBuilder,
     },
     prelude::*,
     text::Text,
@@ -27,7 +28,7 @@ use esp_println::println;
 
 pub enum FrameState {
     WifiConnecting,
-    Arrivals(Vec<(&'static str, Vec<u64>)>),
+    Arrivals(Vec<StopState>),
     PowerOff(&'static Signal<CriticalSectionRawMutex, ()>),
 }
 
@@ -109,48 +110,66 @@ fn draw_wifi_connecting(display: &mut Display1in54) -> Result<()> {
     Ok(())
 }
 
-fn draw_next_arrivals(
-    display: &mut Display1in54,
-    next_arrivals: &[(&'static str, Vec<u64>)],
-) -> Result<()> {
-    let name_style = MonoTextStyleBuilder::new()
-        .font(&FONT_10X20)
-        .text_color(Color::Black)
-        .build();
-    let style = MonoTextStyleBuilder::new()
-        .font(&FONT_9X15)
-        .text_color(Color::Black)
-        .build();
+fn draw_next_arrivals(display: &mut Display1in54, next_arrivals: &[StopState]) -> Result<()> {
+    enum TextLine<'a> {
+        Stop(&'a str),
+        // TODO: Avoid allocating a string for each route line.
+        Route(String),
+    }
 
-    // This display is 200x200 px
-    for (i, (name, next_arrivals)) in next_arrivals.iter().enumerate() {
-        let i = i as i32;
-        Text::new(name, Point::new(5, 15 + i * 45), name_style).draw(display)?;
-
-        if !next_arrivals.is_empty() {
-            // TODO: Display as:
-            // Cole & Carl
-            // E: N: 5, 15, 20 mins
-            // W: N: 2, 10 mins
-            // Haight & Clayton W
-            // 37: 7, 8 mins; 33: 10, 40 mins
-            //
-            // If the next arrival is less than 5 minutes away, also display the one after.
-            let joined_next_arrivals = next_arrivals
-                .iter()
-                .take(5)
-                .map(|t| t.to_string())
-                .collect::<Vec<_>>()
-                .join(",");
-            Text::new(
-                format!("{} mins", joined_next_arrivals).as_str(),
-                Point::new(5, 35 + i * 45),
-                style,
-            )
-            .draw(display)?;
+    let mut lines = Vec::new();
+    for stop in next_arrivals {
+        let routes = closest_routes(stop);
+        if routes.is_empty() {
+            continue;
+        }
+        lines.push(TextLine::Stop(stop.name));
+        for route in routes {
+            let mut line = format!("{}", route.name);
+            if let Some(direction) = route.direction {
+                line.push_str(&format!(" ({})", direction));
+            }
+            line.push(':');
+            for minutes in route.arrivals.iter().take(3) {
+                let time = format!(" {}", minutes);
+                if line.len() + time.len() + " mins".len() > 21 {
+                    break;
+                }
+                line.push_str(&time);
+            }
+            line.push_str(" mins");
+            lines.push(TextLine::Route(line));
         }
     }
+
+    let mut y = 0;
+    for line in &lines {
+        let (text, height, style) = match line {
+            TextLine::Stop(text) => (*text, 18, MonoTextStyle::new(&FONT_10X20, Color::Black)),
+            TextLine::Route(text) => (
+                text.as_str(),
+                15,
+                MonoTextStyle::new(&FONT_9X18, Color::Black),
+            ),
+        };
+        y += height;
+        if y > 195 {
+            break;
+        }
+        Text::new(text, Point::new(5, y), style).draw(display)?;
+    }
     Ok(())
+}
+
+fn closest_routes(stop: &StopState) -> Vec<&RouteState> {
+    let mut routes: Vec<_> = stop
+        .routes
+        .iter()
+        .filter(|route| !route.arrivals.is_empty())
+        .collect();
+    routes.sort_by(|a, b| a.arrivals.first().cmp(&b.arrivals.first()));
+    routes.truncate(2);
+    routes
 }
 
 fn draw_power_off(display: &mut Display1in54) -> Result<()> {
