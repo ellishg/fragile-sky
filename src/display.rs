@@ -36,6 +36,9 @@ pub enum FrameState {
         done: &'static Signal<CriticalSectionRawMutex, ()>,
         battery_level: u8,
     },
+    Error {
+        message: String,
+    },
 }
 
 type SpiT = embedded_hal_bus::spi::ExclusiveDevice<
@@ -96,6 +99,7 @@ fn draw_frame(
         FrameState::Startup => draw_startup(display)?,
         FrameState::Arrivals(next_arrivals) => draw_next_arrivals(display, next_arrivals)?,
         FrameState::PowerOff { battery_level, .. } => draw_power_off(display, *battery_level)?,
+        FrameState::Error { message } => draw_error(display, message)?,
     };
     epd.update_and_display_frame(spi, display.buffer(), delay)?;
     if let FrameState::PowerOff { done, .. } = frame_state {
@@ -103,6 +107,40 @@ fn draw_frame(
         // TODO: Need an async wait so we don't busy wait the CPU.
         epd.wait_until_idle(spi, delay)?;
         done.signal(());
+    }
+    Ok(())
+}
+
+fn draw_error(display: &mut Display1in54, message: &str) -> Result<()> {
+    let title_style = MonoTextStyleBuilder::new()
+        .font(&FONT_10X20)
+        .text_color(Color::Black)
+        .build();
+    let message_style = MonoTextStyleBuilder::new()
+        .font(&FONT_9X18)
+        .text_color(Color::Black)
+        .build();
+
+    Text::new("Error", Point::new(5, 20), title_style).draw(display)?;
+
+    let mut y = 45;
+    let mut line = String::new();
+    for word in message.split_whitespace() {
+        if !line.is_empty() && line.len() + 1 + word.len() > 21 {
+            Text::new(&line, Point::new(5, y), message_style).draw(display)?;
+            y += 18;
+            line.clear();
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+        if y > 195 {
+            break;
+        }
+    }
+    if y <= 195 && !line.is_empty() {
+        Text::new(&line, Point::new(5, y), message_style).draw(display)?;
     }
     Ok(())
 }

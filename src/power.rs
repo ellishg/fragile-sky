@@ -1,5 +1,6 @@
 pub(crate) use super::error::Result;
 use crate::display;
+use alloc::format;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
 use esp_hal::{
     analog::adc::{Adc, AdcCalCurve, AdcConfig, Attenuation},
@@ -43,18 +44,21 @@ pub fn spawn_power_task(
 
 #[embassy_executor::task]
 async fn power_task(
-    i2c: I2c<'static, Async>,
+    mut i2c: I2c<'static, Async>,
     button: Input<'static>,
     adc: esp_hal::peripherals::ADC1<'static>,
     battery_pin: esp_hal::peripherals::GPIO0<'static>,
 ) {
-    power_task_impl(i2c, button, adc, battery_pin)
-        .await
-        .unwrap();
+    if let Err(error) = power_task_impl(&mut i2c, button, adc, battery_pin).await {
+        display::send_display_frame(display::FrameState::Error {
+            message: format!("Power task failed: {:?}", error),
+        })
+        .await;
+    }
 }
 
 async fn power_task_impl(
-    mut i2c: I2c<'static, Async>,
+    i2c: &mut I2c<'static, Async>,
     mut button: Input<'static>,
     adc: esp_hal::peripherals::ADC1<'static>,
     battery_pin: esp_hal::peripherals::GPIO0<'static>,

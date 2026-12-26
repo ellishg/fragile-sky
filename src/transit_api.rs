@@ -122,9 +122,12 @@ pub async fn update_arrivals_task(
     tcp_client_state: &'static mut TcpClientState<1, 1500, 1500>,
 ) {
     let mut tcp_client = TcpClient::new(stack, tcp_client_state);
-    update_arrivals(&mut tcp_client, stack, api_key)
-        .await
-        .unwrap();
+    if let Err(error) = update_arrivals(&mut tcp_client, stack, api_key).await {
+        display::send_display_frame(display::FrameState::Error {
+            message: format!("Transit task failed: {:?}", error),
+        })
+        .await;
+    }
 }
 
 async fn update_arrivals(

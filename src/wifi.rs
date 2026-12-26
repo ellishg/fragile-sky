@@ -1,4 +1,5 @@
 pub(crate) use crate::error::Result;
+use alloc::format;
 use embassy_executor::Spawner;
 use embassy_net::{Runner, Stack, StackResources};
 use embassy_time::Timer;
@@ -54,7 +55,12 @@ pub async fn connect(
 
 #[embassy_executor::task]
 async fn connection(controller: wifi::WifiController<'static>) {
-    connection_impl(controller).await.unwrap();
+    if let Err(error) = connection_impl(controller).await {
+        crate::display::send_display_frame(crate::display::FrameState::Error {
+            message: format!("Wi-Fi task failed: {:?}", error),
+        })
+        .await;
+    }
 }
 
 async fn connection_impl(mut controller: wifi::WifiController<'static>) -> Result<()> {
