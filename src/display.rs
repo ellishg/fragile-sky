@@ -32,7 +32,10 @@ use tinybmp::Bmp;
 pub enum FrameState {
     Startup,
     Arrivals(Vec<StopState>),
-    PowerOff(&'static Signal<CriticalSectionRawMutex, ()>),
+    PowerOff {
+        done: &'static Signal<CriticalSectionRawMutex, ()>,
+        battery_level: u8,
+    },
 }
 
 type SpiT = embedded_hal_bus::spi::ExclusiveDevice<
@@ -92,10 +95,10 @@ fn draw_frame(
     match &frame_state {
         FrameState::Startup => draw_startup(display)?,
         FrameState::Arrivals(next_arrivals) => draw_next_arrivals(display, next_arrivals)?,
-        FrameState::PowerOff(_) => draw_power_off(display)?,
+        FrameState::PowerOff { battery_level, .. } => draw_power_off(display, *battery_level)?,
     };
     epd.update_and_display_frame(spi, display.buffer(), delay)?;
-    if let FrameState::PowerOff(done) = frame_state {
+    if let FrameState::PowerOff { done, .. } = frame_state {
         println!("Power off done, signaling");
         // TODO: Need an async wait so we don't busy wait the CPU.
         epd.wait_until_idle(spi, delay)?;
@@ -178,11 +181,18 @@ fn closest_routes(stop: &StopState) -> Vec<&RouteState> {
     routes
 }
 
-fn draw_power_off(display: &mut Display1in54) -> Result<()> {
+fn draw_power_off(display: &mut Display1in54, battery_level: u8) -> Result<()> {
     let style = MonoTextStyleBuilder::new()
         .font(&FONT_10X20)
         .text_color(Color::Black)
         .build();
-    Text::new("Powering off...", Point::new(5, 15), style).draw(display)?;
+    Text::new("Hold power button", Point::new(5, 15), style).draw(display)?;
+    Text::new("to turn on", Point::new(5, 35), style).draw(display)?;
+    Text::new(
+        &format!("Battery: {}%", battery_level),
+        Point::new(5, 195),
+        style,
+    )
+    .draw(display)?;
     Ok(())
 }

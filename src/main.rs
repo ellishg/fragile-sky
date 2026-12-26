@@ -48,6 +48,8 @@ async fn run(spawner: Spawner) -> Result<()> {
         peripherals.GPIO18,
         peripherals.GPIO8,
         peripherals.GPIO2,
+        peripherals.ADC1,
+        peripherals.GPIO0,
     )?;
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
