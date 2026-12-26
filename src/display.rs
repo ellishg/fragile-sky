@@ -134,7 +134,7 @@ fn draw_next_arrivals(display: &mut Display1in54, next_arrivals: &[StopState]) -
         }
         lines.push(TextLine::Stop(stop.name));
         for route in routes {
-            let mut line = format!("{}", route.name);
+            let mut line = route.name.clone();
             if let Some(direction) = route.direction {
                 line.push_str(&format!(" ({})", direction));
             }
